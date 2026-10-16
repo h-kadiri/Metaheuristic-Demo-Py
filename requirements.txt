@@ -1,0 +1,17 @@
+# --- ce dont le projet a réellement besoin ---
+# Cœur scientifique (wheels Python 3.14 arm64 disponibles) :
+numpy==2.5.3
+scipy==1.18.1          # requis par mealpy (mealpy/evolutionary_based/DE.py importe scipy)
+matplotlib==3.11.1     # graphes (mealpy s'en sert ; on s'en sert aussi)
+pandas==3.0.5          # dépendance de streamlit
+
+# Interface web :
+streamlit==1.63.0
+plotly==7.0.0         # surface 3D pivotable à la souris + animations
+
+# Métaheuristiques (algorithme DE) :
+# mealpy 3.0.3 déclare "numpy<=1.26.0" dans ses métadonnées, ce qui est faux pour
+# Python 3.14 (numpy 1.26 n'a pas de wheel 3.14). On l'installe donc SANS ses
+# dépendances (elles sont couvertes ci-dessus). Son code tourne avec numpy 2.5.
+#     pip install --no-deps mealpy==3.0.3
+mealpy==3.0.3

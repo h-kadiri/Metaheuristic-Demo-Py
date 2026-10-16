@@ -1,0 +1,283 @@
+<!--
+  Composant Streamlit "maison" (pas de React, pas d'outil de build -- juste
+  du JavaScript basique + le protocole postMessage que Streamlit documente
+  pour ses composants).
+
+  Rôle en une phrase : construire la surface 3D UNE SEULE FOIS -- pour
+  l'aperçu, avant même "Start" -- puis, à chaque génération, ne mettre à
+  jour QUE la position des points de la population (jamais la surface) --
+  pour éliminer le "clignotement" que st.plotly_chart provoquait en
+  redessinant toute la scène 3D à chaque tick, ET pour que l'angle de
+  caméra choisi à la souris survive à Start/Stop (voir live_view.py) :
+  cette iframe n'est JAMAIS remontée entre l'aperçu, le calcul en direct
+  et le résultat final, contrairement à st.plotly_chart, qui en crée une
+  nouvelle (et donc une caméra par défaut) à chaque changement de type de
+  figure.
+
+  plotly-2.35.2.min.js est un fichier LOCAL (à côté de ce index.html),
+  PAS chargé depuis cdn.plot.ly : un chargement externe dépend du réseau
+  au moment précis où la page s'ouvre -- une coupure/un blocage (proxy,
+  pare-feu, simple lenteur) et Plotly n'existe jamais, donc plus rien ne
+  s'affiche (ni surface, ni points -- symptôme observé). st.plotly_chart
+  (aperçu/résultat) n'a jamais ce problème : Streamlit embarque déjà
+  Plotly dans son propre bundle, sans appel réseau séparé. En servant
+  notre copie locale de la même façon (via `path=` dans
+  `live_view.py`), ce composant devient tout aussi fiable, sans dépendre
+  d'Internet à chaque ouverture de page.
+-->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<script src="plotly-2.35.2.min.js"></script>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; }
+  #plot { width: 100%; }
+</style>
+</head>
+<body>
+<div id="plot"></div>
+<script>
+// --- Index FIXES des traces dans la figure Plotly (voir construireDonnees) ---
+const INDEX_SURFACE = 0;
+const INDEX_POPULATION = 1;
+// (l'éventuelle trace "known minimum" est ajoutée APRÈS -- son index ne
+// change jamais non plus tant que la surface n'est pas reconstruite,
+// puisqu'on ne la touche jamais après le premier dessin)
+
+let cleSurfaceActuelle = null;   // pour savoir si la surface doit être (re)construite
+let titreActuel = null;          // pour ne relayout le titre QUE s'il a changé
+
+// Streamlit ignore SILENCIEUSEMENT tout message qui n'a pas cette clé
+// (voir ComponentRegistry côté Streamlit : `Object.hasOwn(e.data,
+// "isStreamlitMessage")` -- sans elle, aucun de nos messages n'était même
+// examiné, d'où le "timeout" malgré des envois répétés). À ajouter à
+// CHAQUE message posté vers le parent.
+function envoyerAuParent(message) {
+  window.parent.postMessage({ isStreamlitMessage: true, ...message }, "*");
+}
+
+function envoyerHauteur() {
+  const conteneur = document.getElementById("plot");
+  const h = (conteneur && conteneur.offsetHeight) || 620;
+  envoyerAuParent({ type: "streamlit:setFrameHeight", height: h });
+}
+
+function construireSurface(args) {
+  const contours = args.wireframe
+    ? {
+        x: { show: true, color: "white", width: 1, size: args.pas_maillage },
+        y: { show: true, color: "white", width: 1, size: args.pas_maillage },
+      }
+    : {};
+
+  const surface = {
+    type: "surface",
+    x: args.x, y: args.y, z: args.z,
+    colorscale: "Viridis",
+    showscale: false,
+    opacity: args.wireframe ? 0.55 : 0.92,
+    contours: contours,
+  };
+
+  const population = {
+    type: "scatter3d", mode: "markers",
+    x: args.population_x, y: args.population_y, z: args.population_z,
+    marker: { size: 3, color: "orange", opacity: 0.9,
+              line: { color: "black", width: 0.5 } },
+    name: "population",
+  };
+
+  const data = [surface, population];
+
+  if (args.show_optimum) {
+    data.push({
+      type: "scatter3d", mode: "markers",
+      x: [0.0], y: [0.0], z: [args.optimum_z],
+      marker: { size: 5, color: "white", symbol: "circle",
+                line: { color: "black", width: 1 } },
+      name: "known minimum",
+    });
+  }
+
+  const layout = {
+    title: args.titre,
+    scene: {
+      xaxis: { title: "x₁" }, yaxis: { title: "x₂" }, zaxis: { title: "f(x₁, x₂)" },
+      bgcolor: "rgba(0,0,0,0)",   // transparent -> laisse voir paper_bgcolor derrière
+    },
+    height: args.height || 620,
+    margin: { l: 0, r: 0, t: 60, b: 0 },
+    // st.plotly_chart (aperçu/résultat) applique automatiquement le thème
+    // sombre de l'appli à la figure -- ce composant, lui, appelle Plotly
+    // directement, SANS passer par Streamlit, donc SANS ce thème : sans
+    // ces deux couleurs, le fond redevient blanc par défaut (Plotly) dès
+    // qu'un calcul démarre, "clignotant" du sombre vers le blanc.
+    paper_bgcolor: "#0e1117",   // même couleur que le fond de l'appli Streamlit
+    font: { color: "#e6eaf1" }, // texte clair, lisible sur fond sombre
+    // Pas besoin de `uirevision` ici : comme on ne rappelle plus jamais
+    // Plotly.newPlot/react sur toute la figure après ce premier dessin
+    // (seulement Plotly.restyle sur la population), l'angle de caméra
+    // choisi par l'utilisateur en pivotant à la souris n'est simplement
+    // jamais réinitialisé.
+  };
+
+  titreActuel = args.titre;
+  Plotly.newPlot("plot", data, layout, { responsive: true }).then(function (gd) {
+    envoyerHauteur();
+    attacherEcouteursCamera(gd);
+    // Plotly déclenche LUI-MÊME un "plotly_relayouting" puis "plotly_relayout"
+    // juste après ce newPlot (recalcul interne des axes/de la caméra de la
+    // scène 3D fraîchement créée) -- AVANT même que l'utilisateur touche
+    // quoi que ce soit à la souris. Sans cette fenêtre de grâce, ce faux
+    // évènement était pris pour un vrai pivot (constaté via instrumentation).
+    ignorerEvenementsCameraJusqua = performance.now() + 400;
+  });
+}
+
+function mettreAJourPopulation(args) {
+  Plotly.restyle("plot", {
+    x: [args.population_x],
+    y: [args.population_y],
+    z: [args.population_z],
+  }, [INDEX_POPULATION]);
+  // Le titre seul peut changer sans que la surface change (aperçu "preview"
+  // -> premier tick "result") -- `relayout` ne touche que le texte, jamais
+  // la caméra (contrairement à `newPlot`/`react` sur toute la figure).
+  if (args.titre !== titreActuel) {
+    titreActuel = args.titre;
+    Plotly.relayout("plot", { title: args.titre });
+  }
+}
+
+// --- Mises à jour de la population PENDANT un clic-glisser -------------
+// Historique (retours utilisateur successifs) :
+//  1) Sans rien de spécial : Plotly.restyle (population, à chaque
+//     génération) coupe la prise en main de la caméra par Plotly en plein
+//     milieu d'un clic-glisser -> rotation bloquée pendant tout le calcul.
+//  2) Pause totale pendant le clic (mousedown/mouseup bruts) : la rotation
+//     marche PENDANT le geste, mais la vue REVENAIT à sa position de
+//     départ au relâchement -- notre "mouseup" (phase de capture, pour ne
+//     rien manquer) se déclenchait AVANT que Plotly ait enregistré la
+//     nouvelle caméra en interne.
+//  3) Pause totale + évènements PLOTLY (plotly_relayouting/plotly_relayout
+//     au lieu de mousedown/mouseup bruts) : le retour en arrière disparaît
+//     -- MAIS l'image de la population reste figée tout le temps du pivot.
+//  4) et 5) Essayé de laisser passer des mises à jour PENDANT le pivot en
+//     "checkpointant" la caméra vécue juste avant chaque restyle (via la
+//     charge de "plotly_relayouting"). Résultat, PROUVÉ par instrumentation
+//     (logs horodatés) : Plotly ne fournit une caméra "vivante" FIABLE
+//     qu'UNE SEULE FOIS PAR PIVOT -- au tout début du geste (le plus
+//     souvent encore très proche de la position de DÉPART, avant que la
+//     souris ait vraiment bougé) -- les évènements "plotly_relayouting"
+//     suivants, PENDANT le MÊME pivot, arrivent la plupart du temps avec
+//     une charge VIDE (`{}`, sans caméra). Un "checkpoint" fait à N'IMPORTE
+//     quel moment pendant le geste réutilise donc quasi toujours cette
+//     caméra de DÉPART -- ce qui a pour effet de ramener la vue à sa
+//     position de départ à chaque mise à jour, quelle que soit la
+//     fréquence choisie (600ms, 250ms...). Ce n'est pas un problème de
+//     réglage : Plotly ne donne simplement pas l'information nécessaire
+//     pour mettre à jour la caméra EN COURS DE GESTE. La seule caméra
+//     fiable est celle fournie par "plotly_relayout", au relâchement.
+//  6) Essayé ensuite : un calque <canvas> 2D séparé (notre propre
+//     projection 3D->2D), pour ne plus jamais toucher Plotly du tout
+//     pendant le calcul -- ABANDONNÉ à la demande de l'utilisateur (retour
+//     à cette version-ci, la pause totale). Le calque fonctionnait
+//     techniquement mais n'apportait pas l'expérience recherchée.
+// Conclusion : la PAUSE TOTALE (tentative 3) est la seule approche retenue
+// -- l'image de la population reste figée pendant qu'on pivote, en
+// échange d'une rotation qui ne saute jamais.
+let dragEnCours = false;
+let argsEnAttente = null;
+let horlogeSecours = null;
+// Fenêtre de grâce : Plotly déclenche LUI-MÊME un "plotly_relayouting" puis
+// "plotly_relayout" juste après CHAQUE (re)construction de la scène 3D
+// (recalcul interne des axes/de la caméra), AVANT même que l'utilisateur
+// touche quoi que ce soit à la souris -- sans cette fenêtre, ce faux
+// évènement était pris pour un vrai pivot de l'utilisateur (constaté via
+// instrumentation).
+let ignorerEvenementsCameraJusqua = 0;
+
+function traiterArgs(args) {
+  if (args.surface_key !== cleSurfaceActuelle || args.x !== null) {
+    // Nouvelle fonction / résolution / wireframe / Show Optima -> (ou tout
+    // premier tick) -> reconstruction complète, UNE SEULE FOIS.
+    cleSurfaceActuelle = args.surface_key;
+    construireSurface(args);
+  } else {
+    // Même surface qu'au tick précédent -> on ne touche QUE la population.
+    mettreAJourPopulation(args);
+  }
+}
+
+function debuterDrag() {
+  if (performance.now() < ignorerEvenementsCameraJusqua) return;
+  dragEnCours = true;
+  // Filet de sécurité : si "plotly_relayout" ne se déclenche jamais pour
+  // une raison quelconque, on ne bloque pas les mises à jour indéfiniment.
+  clearTimeout(horlogeSecours);
+  horlogeSecours = setTimeout(terminerDrag, 2000);
+}
+
+function terminerDrag() {
+  if (performance.now() < ignorerEvenementsCameraJusqua) return;
+  if (!dragEnCours) return;
+  dragEnCours = false;
+  clearTimeout(horlogeSecours);
+  if (argsEnAttente) {
+    const args = argsEnAttente;
+    argsEnAttente = null;
+    traiterArgs(args);
+  }
+}
+
+function attacherEcouteursCamera(gd) {
+  // À refaire à CHAQUE reconstruction (changement de fonction, résolution,
+  // wireframe, Show Optima) : contrairement à ce qu'on pensait au départ,
+  // `Plotly.newPlot` sur le même <div id="plot"> réinitialise le système
+  // d'évènements INTERNE de Plotly (`purge` avant de redessiner) -- des
+  // écouteurs posés avant un `newPlot` ne reçoivent plus rien après.
+  // Bug constaté : avec un attachement "une seule fois" (drapeau figé après
+  // le tout premier appel), changer de fonction rendait le pivot pendant le
+  // calcul instable pour de bon (plus aucune pause pendant le clic-glisser,
+  // donc les restyle de population recommençaient à couper la prise en
+  // main de la caméra par Plotly -- symptôme : "la rotation ne fonctionne
+  // plus du tout" dès qu'on quittait la toute première fonction chargée).
+  gd.on("plotly_relayouting", debuterDrag);
+  gd.on("plotly_relayout", terminerDrag);
+}
+
+let premierRenduRecu = false;
+
+function onRender(event) {
+  if (!event.data || event.data.type !== "streamlit:render") return;
+  premierRenduRecu = true;
+  const args = event.data.args;
+
+  if (dragEnCours) {
+    argsEnAttente = args;   // appliqué d'un coup au relâchement (terminerDrag)
+    return;
+  }
+  traiterArgs(args);
+}
+
+window.addEventListener("message", onRender);
+
+// Annoncer qu'on est prêt ("componentReady") -- MAIS Streamlit doit avoir
+// fini d'attacher SON écouteur côté parent pour le recevoir, ce qui n'est
+// pas garanti être déjà fait au moment où ce script s'exécute (le script
+// de cet iframe démarre dès que le HTML est chargé, potentiellement avant
+// que React ait fini de monter le composant parent -- un message envoyé
+// "dans le vide" est perdu, sans file d'attente). Solution : on réessaie
+// toutes les 100 ms jusqu'à recevoir le premier "streamlit:render" --
+// c'est la preuve que le message a bien été reçu, donc on arrête.
+function annoncerPret() {
+  if (premierRenduRecu) return;
+  envoyerAuParent({ type: "streamlit:componentReady", apiVersion: 1 });
+  setTimeout(annoncerPret, 100);
+}
+annoncerPret();
+envoyerHauteur();
+</script>
+</body>
+</html>
