@@ -1,57 +1,77 @@
-# metaheuristic-demo-py
+# Metaheuristic Demo (Python)
 
-Petite application web qui lance **Differential Evolution (DE)** via
-[`mealpy`](https://github.com/thieu1995/mealpy) sur des fonctions de test, et
-affiche le résultat et le graphe de convergence.
+An interactive web app that runs **Differential Evolution (DE)** with
+[`mealpy`](https://github.com/thieu1995/mealpy) on classic benchmark functions,
+and lets you watch the population converge toward the minimum, live, in 2D and 3D.
 
-Inspiré du projet Java *MetaheuristicDemo*, mais volontairement simple :
-on se concentre sur `mealpy` et l'algo `DE`.
+Inspired by the Java *MetaheuristicDemo* project, but intentionally simple:
+the focus is on `mealpy` and the `DE` algorithm.
 
-| Brique | Choix |
+| Component | Choice |
 |---|---|
-| Algorithme | `mealpy` — `DE` (`OriginalDE`) |
-| Fonctions de test | `core/functions.py` (Sphere, Rastrigin, Ackley…) |
-| Graphes | `matplotlib` (via `mealpy`) |
-| Interface | `streamlit` (`streamlit run app.py`) |
+| Algorithm | `mealpy` — `DE` (`OriginalDE`) |
+| Benchmark functions | `core/functions.py` — Sphere, Rastrigin, Ackley |
+| Plots | `plotly` (3D surface, 2D contour, run graph), `matplotlib` |
+| Interface | `streamlit` |
 
-Le plan détaillé, étape par étape : **`PLAN.md`**.
-Les explications de chaque étape : **`docs/`**.
+## Features
 
-## Prérequis
+- **Configurable function**: Sphere, Rastrigin or Ackley, in 2 to 10 dimensions.
+- **Tunable DE parameters**: population size, number of generations,
+  F (mutation amplitude), CR (crossover rate), random seed.
+- **Stop conditions**: total evaluations, run time, no improvement,
+  convergence, located optimal score or coordinate.
+- **Live visualization** while the algorithm runs:
+  - 🌐 **Plot 3D** — rotatable surface with the population moving on it
+  - 🗺️ **Plot 2D** — contour map with the population
+  - 📊 **Run Graph** — best-so-far, min, mean and max fitness per generation
+- **Controls**: Start / Stop / Clear, show the known optimum, wireframe mode,
+  grid resolution and animation speed.
 
-- Python 3.14 (testé), macOS Apple Silicon
-- VS Code + extension **Python** (`ms-python.python`)
+## Requirements
 
-## Mise en place
+- Python 3.14 (tested on macOS, Apple Silicon)
+- VS Code with the **Python** extension (`ms-python.python`) — recommended
+
+## Setup
 
 ```bash
 bash setup_env.sh
 ```
 
-Puis, dans VS Code : `Cmd+Shift+P` → **Python: Select Interpreter** → coller
-`/Users/kadiri/dev/metaheuristic-demo-py/.venv/bin/python`.
+This creates a `.venv` virtual environment and installs every dependency.
+In VS Code, the project is already configured to use `.venv/bin/python`
+(`.vscode/settings.json`).
 
-## Lancer
+## Run
 
 ```bash
 source .venv/bin/activate
-python run_de.py        # étape 1 : en ligne de commande
-streamlit run app.py    # étape 2 : l'interface web
+python run_de.py        # command line: one DE run, prints the result
+streamlit run app.py    # web interface, opens at http://localhost:8501
 ```
 
-## Structure
+> If you get `ModuleNotFoundError: No module named 'mealpy'`, Streamlit is
+> running from your global Python instead of the virtual environment.
+> Activate `.venv` first (your prompt should show `(.venv)`), or run
+> `.venv/bin/python -m streamlit run app.py`.
 
-| Dossier / fichier | Rôle |
+## Project structure
+
+| File / folder | Role |
 |---|---|
-| `core/functions.py` | les fonctions de test (formule, domaine, minimum connu) |
-| `core/engine.py` | `run_de(...)` : enveloppe `mealpy`, renvoie un résultat propre |
-| `run_de.py` | script terminal (étape 1) |
-| `app.py` | interface Streamlit (étape 2) |
-| `assets/` | graphes générés |
-| `docs/` | un document d'explications par étape |
+| `app.py` | Streamlit interface |
+| `core/functions.py` | benchmark functions (formula, domain, known minimum) |
+| `core/engine.py` | `run_de(...)` and `iterer_de(...)`: wrap `mealpy` and return a clean result |
+| `live_view.py` | live 3D surface rendering during a run |
+| `plots.py` | 3D surface, 2D contour and run graph figures |
+| `components/live_surface3d/` | custom Streamlit component for the live 3D plot |
+| `run_de.py` | command-line script |
+| `assets/` | generated plots (not tracked by git) |
+| `PLAN.md` | step-by-step development plan |
 
-## Note d'installation (Python 3.14)
+## Installation note (Python 3.14)
 
-`mealpy 3.0.3` déclare à tort `numpy<=1.26.0` dans ses métadonnées ; on l'installe
-donc avec `--no-deps` (son code fonctionne avec numpy 2.5). Voir `requirements.txt`,
-`setup_env.sh` et `docs/00-environnement.md` §3.
+`mealpy 3.0.3` wrongly declares `numpy<=1.26.0` in its metadata, and numpy 1.26
+has no wheel for Python 3.14. It is therefore installed with `--no-deps`
+(its code works fine with numpy 2.5). See `requirements.txt` and `setup_env.sh`.
