@@ -1,4 +1,3 @@
-import matplotlib.pyplot as plt
 import numpy as np
 import plotly.graph_objects as go
 
@@ -27,17 +26,26 @@ def contour_2d_figure(func_name, X, Y, Z, show_optimum=True):
 
     bf = FUNCTIONS[func_name]
 
-    fig, ax = plt.subplots()
-
-    # contourf = "contour rempli" : 50 bandes de couleur, palette viridis
+    # Plotly (et non plus matplotlib) : affiché via st.plotly_chart, le
+    # graphe suit automatiquement le thème clair/sombre de l'appli -- une
+    # image matplotlib gardait toujours son fond blanc, même en thème sombre.
+    #
+    # contours rempli : 50 bandes de couleur, palette viridis
     # (sombre = f petit = proche du minimum ; clair = f grand)
     # Pas de barre de couleur : l'appli Java n'en affiche pas non plus sur son Plot2D.
-    ax.contourf(X, Y, Z, levels=50, cmap="viridis")
+    fig = go.Figure(go.Contour(
+        x=X[0, :], y=Y[:, 0], z=Z,
+        colorscale="Viridis", showscale=False, ncontours=50,
+        contours=dict(coloring="fill", showlines=False),
+        name=bf.name,
+    ))
 
     # le minimum connu de nos 3 fonctions : l'origine (0, 0)  -> "Show Optima"
     if show_optimum:
-        ax.plot(0, 0, "o", color="white", markersize=7, markeredgecolor="black",
-                label="known minimum (0, 0)")
+        fig.add_trace(go.Scatter(
+            x=[0.0], y=[0.0], mode="markers", name="known minimum (0, 0)",
+            marker=dict(size=9, color="white", line=dict(color="black", width=1)),
+        ))
 
     # Pas de marqueur "meilleur point trouvé" : vérifié dans le Java
     # (TwoDimensionalFunctionPlot.java) qu'aucun marqueur distinct n'existe
@@ -46,17 +54,18 @@ def contour_2d_figure(func_name, X, Y, Z, show_optimum=True):
     # visuellement) et (b) le minimum connu (optionnel, "Show Optima") sont
     # dessinés. Voir docs/04g pour le détail de cette vérification.
 
-    ax.set_xlabel("x₁")
-    ax.set_ylabel("x₂")
-    ax.set_title(f"{bf.name} — 2D Contour")
-    if show_optimum:
-        # légende horizontale, centrée, SOUS le graphe (bbox_to_anchor avec
-        # une coordonnée y négative -- comme pour le Run Graph, voir
-        # docs/04c) -- au lieu de "upper right", qui pouvait chevaucher la
-        # surface ou le titre selon où tombaient les points.
-        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), fontsize=8, frameon=False)
-        fig.subplots_adjust(bottom=0.24)   # de la place pour la légende sous le graphe
-    ax.set_aspect("equal")   # même échelle en x et en y -> domaine carré
+    fig.update_layout(
+        title=f"{bf.name} — 2D Contour",
+        xaxis_title="x₁", yaxis_title="x₂",
+        height=600, margin=dict(l=10, r=10, t=50, b=60),
+        # légende horizontale, centrée, SOUS le graphe (comme pour le Run
+        # Graph, voir docs/04c) -- pour ne chevaucher ni la surface ni le titre.
+        showlegend=show_optimum,
+        legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="center", x=0.5),
+    )
+    # même échelle en x et en y -> domaine carré
+    fig.update_xaxes(constrain="domain")
+    fig.update_yaxes(scaleanchor="x", scaleratio=1, constrain="domain")
     return fig
 
 
@@ -178,14 +187,14 @@ def run_graph_figure(fitness_min, fitness_mean, fitness_max, convergence, foncti
 
 
 # Test direct : python plots.py
-#   -> sauve un PNG (contour) et un HTML (surface 3D) par fonction dans assets/
+#   -> sauve un HTML (contour 2D et surface 3D) par fonction dans assets/
 if __name__ == "__main__":
     for cle in FUNCTIONS:
         X, Y, Z = compute_grid(cle, resolution=120)
 
         fig2d = contour_2d_figure(cle, X, Y, Z)
-        fig2d.savefig(f"assets/contour_{cle}.png", dpi=110, bbox_inches="tight")
-        print(f"assets/contour_{cle}.png")
+        fig2d.write_html(f"assets/contour_{cle}.html", include_plotlyjs="cdn")
+        print(f"assets/contour_{cle}.html")
 
         # aperçu (sans résultat) puis résultat bidon (population fictive autour de l'origine)
         apercu = surface_3d_resultat_figure(cle, X, Y, Z)

@@ -48,6 +48,13 @@ const INDEX_POPULATION = 1;
 let cleSurfaceActuelle = null;   // pour savoir si la surface doit être (re)construite
 let titreActuel = null;          // pour ne relayout le titre QUE s'il a changé
 
+// Couleurs du thème de l'appli (clair ou sombre), envoyées par Streamlit
+// avec CHAQUE message "streamlit:render" -- y compris quand le thème change
+// (réglage clair/sombre de l'ordi, ou menu Settings de Streamlit). Valeurs
+// par défaut = thème sombre, au cas où un message arriverait sans thème.
+let themeActuel = { backgroundColor: "#0e1117", textColor: "#e6eaf1" };
+let themeDessine = null;         // le thème avec lequel le graphe a été dessiné
+
 // Streamlit ignore SILENCIEUSEMENT tout message qui n'a pas cette clé
 // (voir ComponentRegistry côté Streamlit : `Object.hasOwn(e.data,
 // "isStreamlitMessage")` -- sans elle, aucun de nos messages n'était même
@@ -108,13 +115,12 @@ function construireSurface(args) {
     },
     height: args.height || 620,
     margin: { l: 0, r: 0, t: 60, b: 0 },
-    // st.plotly_chart (aperçu/résultat) applique automatiquement le thème
-    // sombre de l'appli à la figure -- ce composant, lui, appelle Plotly
-    // directement, SANS passer par Streamlit, donc SANS ce thème : sans
-    // ces deux couleurs, le fond redevient blanc par défaut (Plotly) dès
-    // qu'un calcul démarre, "clignotant" du sombre vers le blanc.
-    paper_bgcolor: "#0e1117",   // même couleur que le fond de l'appli Streamlit
-    font: { color: "#e6eaf1" }, // texte clair, lisible sur fond sombre
+    // st.plotly_chart applique automatiquement le thème de l'appli à la
+    // figure -- ce composant, lui, appelle Plotly directement, SANS passer
+    // par Streamlit, donc SANS ce thème : on reprend nous-mêmes les couleurs
+    // du thème reçu (fond + texte), sinon le fond resterait figé.
+    paper_bgcolor: themeActuel.backgroundColor,   // même fond que l'appli
+    font: { color: themeActuel.textColor },       // texte lisible sur ce fond
     // Pas besoin de `uirevision` ici : comme on ne rappelle plus jamais
     // Plotly.newPlot/react sur toute la figure après ce premier dessin
     // (seulement Plotly.restyle sur la population), l'angle de caméra
@@ -123,6 +129,7 @@ function construireSurface(args) {
   };
 
   titreActuel = args.titre;
+  themeDessine = themeActuel;
   Plotly.newPlot("plot", data, layout, { responsive: true }).then(function (gd) {
     envoyerHauteur();
     attacherEcouteursCamera(gd);
@@ -199,14 +206,26 @@ let horlogeSecours = null;
 let ignorerEvenementsCameraJusqua = 0;
 
 function traiterArgs(args) {
-  if (args.surface_key !== cleSurfaceActuelle || args.x !== null) {
+  if (args.surface_key !== cleSurfaceActuelle) {
     // Nouvelle fonction / résolution / wireframe / Show Optima -> (ou tout
     // premier tick) -> reconstruction complète, UNE SEULE FOIS.
+    // La clé seule décide : Streamlit renvoie parfois la grille (x/y/z)
+    // pour une surface IDENTIQUE -- constaté à chaque changement de thème
+    // clair/sombre -- et la reconstruire réinitialisait la caméra.
     cleSurfaceActuelle = args.surface_key;
     construireSurface(args);
   } else {
     // Même surface qu'au tick précédent -> on ne touche QUE la population.
     mettreAJourPopulation(args);
+    // Le thème a changé depuis le dessin -> `relayout` des seules couleurs :
+    // ni la surface, ni la caméra ne sont touchées.
+    if (themeDessine !== themeActuel) {
+      themeDessine = themeActuel;
+      Plotly.relayout("plot", {
+        paper_bgcolor: themeActuel.backgroundColor,
+        "font.color": themeActuel.textColor,
+      });
+    }
   }
 }
 
@@ -253,6 +272,12 @@ function onRender(event) {
   if (!event.data || event.data.type !== "streamlit:render") return;
   premierRenduRecu = true;
   const args = event.data.args;
+
+  const theme = event.data.theme;
+  if (theme && (theme.backgroundColor !== themeActuel.backgroundColor ||
+                theme.textColor !== themeActuel.textColor)) {
+    themeActuel = { backgroundColor: theme.backgroundColor, textColor: theme.textColor };
+  }
 
   if (dragEnCours) {
     argsEnAttente = args;   // appliqué d'un coup au relâchement (terminerDrag)

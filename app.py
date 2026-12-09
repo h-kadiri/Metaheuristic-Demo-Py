@@ -315,7 +315,7 @@ def zone_resultat():
         with tab_2d:
             if n_dim == 2:
                 fig2 = contour_2d_figure(func_name, X, Y, Z, show_optimum=show_optima)
-                st.pyplot(fig2)
+                st.plotly_chart(fig2, width="stretch", key="graphe_2d")
             else:
                 st.caption("ℹ️ The 2D contour is only shown in dimension 2.")
 
